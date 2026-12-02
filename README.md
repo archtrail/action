@@ -49,6 +49,9 @@ jobs:
   comment:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7 # the default branch: CODEOWNERS and config, nothing is run
+        with:
+          persist-credentials: false
       - uses: archtrail/action/comment@v0
 ```
 
@@ -71,6 +74,88 @@ jobs:
 
 The diff job runs on every pull request and finishes in seconds when no diagram changed, so it can be a required status check.
 
+Two optional workflows complete the setup: [`architecture-release.yml`](examples/architecture-release.yml) attaches the [audit report](#audit-report-on-every-release) to every release, and [`architecture-pages.yml`](examples/architecture-pages.yml) publishes the [site](#site-on-github-pages).
+
+## Strict mode
+
+Mark the code your diagrams describe in `archtrail.config.yml`:
+
+```yaml
+strict:
+  - code: services/payments
+    diagrams: payments/**
+```
+
+and set `strict: true` on `archtrail/action`. A pull request that changes `services/payments` without touching a diagram in `payments/` then fails the diff job, and the comment says which files need an architecture update. Label the pull request `no-architecture-change` (`strict-skip-label`) when the diagrams still hold; only people with write access can set labels.
+
+## Audit report on every release
+
+```yaml
+name: Architecture report
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write # upload release assets
+  pull-requests: read # approvals
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: archtrail/action/report@v0
+```
+
+Attaches `architecture-report.md` and `architecture-report.json` to the release: every change to each diagram since the previous release, with its commit, author, pull request, approvers, tickets and linked decisions. Evidence for ISO 27001, SOC 2, DORA or NIS2 audits that each shipped version carries.
+
+## Site on GitHub Pages
+
+```yaml
+name: Architecture site
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page-url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # each diagram's history
+      - id: pages
+        uses: archtrail/action/pages@v0
+```
+
+Set **Settings → Pages → Source** to **GitHub Actions** once. Rendered diagrams are cached between runs.
+
+## Webhooks
+
+Set `webhook-url` (and `webhook-secret`, from a repository secret) on `comment`, `cleanup` and `report` to send [archtrail webhook events](https://github.com/archtrail/archtrail/tree/main/packages/cli#archtrail-notify-event) to n8n, Zapier, Power Automate or your own endpoint:
+
+| Event                  | Sent by   | When                                          |
+| ---------------------- | --------- | --------------------------------------------- |
+| `architecture.changed` | `comment` | a pull request changes the model              |
+| `architecture.merged`  | `cleanup` | that pull request is merged                   |
+| `report.published`     | `report`  | the audit report is attached to a release     |
+
+```yaml
+- uses: archtrail/action/comment@v0
+  with:
+    webhook-url: ${{ vars.ARCHITECTURE_WEBHOOK_URL }}
+    webhook-secret: ${{ secrets.ARCHITECTURE_WEBHOOK_SECRET }}
+```
+
+Only these privileged jobs send events, so a pull request from a fork never sees the secret. For `architecture.merged`, the comment job keeps the checked diff on the previews branch (`pr-<number>/diff.json`) until the pull request closes; to name owners, check out the default branch in the cleanup job as in the comment job.
+
 ## How it works
 
 1. **`archtrail/action`** (on `pull_request`, read-only) compares the pull request's merge commit with the branch it merges into, using the archtrail Docker image (`ghcr.io/archtrail/archtrail`, with Java, PlantUML and a browser for Mermaid). It uploads the result as the `archtrail-diff` artifact: `diff.json`, the images and the pull request number.
@@ -90,8 +175,10 @@ The diff job runs on every pull request and finishes in seconds when no diagram 
 | `images`        | `true`           | Render marked before/after images                                                                                                 |
 | `site`          | `false`          | Also build the whole site and attach it to the run as the `archtrail-site` artifact                                              |
 | `artifact-name` | `archtrail-diff` | Artifact the comment step reads                                                                                                  |
+| `strict`        | `false`          | Fail when code marked by the `strict` rules of the config changed without its diagrams ([strict mode](#strict-mode))              |
+| `strict-skip-label` | `no-architecture-change` | A pull request with this label passes strict mode                                                                    |
 
-Outputs: `changed` (`true` when a diagram changed) and `diagrams` (how many).
+Outputs: `changed` (`true` when a diagram changed), `diagrams` (how many) and `strict-failed`.
 
 ### `archtrail/action/comment`
 
@@ -102,12 +189,37 @@ Outputs: `changed` (`true` when a diagram changed) and `diagrams` (how many).
 | `artifact-name`   | `archtrail-diff`      | Artifact written by the diff step                                        |
 | `previews-branch` | `archtrail-previews`  | Branch for the preview images                                            |
 | `github-token`    | `${{ github.token }}` | Token that can comment and push the previews branch                      |
+| `webhook-url`     |                       | Send `architecture.changed` here ([webhooks](#webhooks))                 |
+| `webhook-secret`  |                       | Signs the webhook body; pass a secret                                    |
 
 Outputs: `comment-url`, `changed`.
 
+With the default branch checked out first (as in [the example](examples/architecture-comment.yml)), the comment also:
+
+- names the **owners** of each changed diagram, from its `owner` in `architecture.yml` or else from `CODEOWNERS`, and the other diagrams that show a changed element, with their owners;
+- links **tickets**: issue keys such as `PAY-123` in the commit messages and the pull request title, when `archtrail.config.yml` sets `tickets.url` (e.g. `https://acme.atlassian.net/browse/{key}`). No API calls, no tokens.
+
+Both come from the default branch's files, never from the pull request, so a pull request cannot choose whom the comment mentions. Needs archtrail 0.4 or later.
+
 ### `archtrail/action/cleanup`
 
-Inputs `previews-branch` and `github-token`, as above.
+Inputs `previews-branch`, `github-token`, `webhook-url`, `webhook-secret`, `version` and `cli`, as above. The webhook sends `architecture.merged` for merged pull requests.
+
+### `archtrail/action/report`
+
+| Input          | Default               | Description                                                       |
+| -------------- | --------------------- | ----------------------------------------------------------------- |
+| `version`, `cli`, `source` |           | As for `archtrail/action`                                         |
+| `tag`          | the release's tag     | Release to report on; the range starts at the previous tag        |
+| `asset-name`   | `architecture-report` | Attached as `<name>.md` and `<name>.json`                         |
+| `github-token` | `${{ github.token }}` | Reads pull requests and approvals, uploads the assets             |
+| `webhook-url`, `webhook-secret` |      | Send `report.published`                                           |
+
+Outputs: `markdown`, `json` (paths of the report files).
+
+### `archtrail/action/pages`
+
+Inputs `version`, `cli`, `source` as for `archtrail/action`, and `cache` (`true`: keep rendered diagrams with `actions/cache`). Output: `page-url`.
 
 ## Security
 
@@ -115,7 +227,9 @@ A workflow triggered by `pull_request` from a fork runs the fork's code with a r
 
 - the diff runs on `pull_request`, read-only, and only produces an artifact;
 - the comment runs on `workflow_run` with write access, runs no code from the pull request, and treats the artifact as untrusted: the pull request number must belong to the commit that triggered the run, image names must match `<id>.before.svg` / `<id>.after.svg`, images must be SVG and are stripped of scripts, event handlers and external links, and `archtrail diff --from-json` rebuilds the diff field by field, refusing anything unexpected;
-- cleanup runs on `pull_request_target` but checks out nothing.
+- owners and ticket links come from the default branch's checkout, and labels from the pull request cannot mention anyone;
+- cleanup runs on `pull_request_target` and runs no code from the pull request; it checks out nothing, or only the default branch;
+- webhooks are sent only from the comment, cleanup and report jobs, so the secret never reaches a fork's code.
 
 Preview images live on their own branch, so they never touch your code branches. For private repositories, comment images are served through `github.com/<owner>/<repo>/raw/…`, which only people with access to the repository can open.
 

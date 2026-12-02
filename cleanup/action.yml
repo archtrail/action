@@ -14,6 +14,20 @@ inputs:
   github-token:
     description: Token that can push the previews branch and edit comments.
     default: ${{ github.token }}
+  webhook-url:
+    description: >-
+      When a merged pull request changed the model, send architecture.merged here, with the
+      diff archtrail/action/comment kept (it needs the same webhook-url).
+    default: ""
+  webhook-secret:
+    description: Secret that signs the webhook body (X-Archtrail-Signature-256). Pass a repository secret.
+    default: ""
+  version:
+    description: archtrail version that sends the webhook (npm @archtrail/cli).
+    default: "0"
+  cli:
+    description: Command that runs archtrail instead of `npx --yes --package @archtrail/cli@<version> archtrail`.
+    default: ""
 
 runs:
   using: composite
@@ -23,6 +37,12 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         PREVIEWS_BRANCH: ${{ inputs.previews-branch }}
+        MERGED: ${{ github.event.pull_request.merged }}
+        PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        ARCHTRAIL: ${{ inputs.cli || format('npx --yes --package @archtrail/cli@{0} archtrail', inputs.version) }}
+        ARCHTRAIL_WEBHOOK_URL: ${{ inputs.webhook-url }}
+        ARCHTRAIL_WEBHOOK_SECRET: ${{ inputs.webhook-secret }}
       run: |
         if [[ -z "$PR_NUMBER" ]]; then
           echo "::error::archtrail/action/cleanup runs on pull_request_target events with types: [closed]."

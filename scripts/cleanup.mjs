@@ -1,6 +1,10 @@
 // Removes a closed pull request's preview images from the previews branch, and says so
-// in its archtrail comment, whose images would otherwise show as broken.
-import { rmSync } from 'node:fs';
+// in its archtrail comment, whose images would otherwise show as broken. When the pull
+// request was merged and a webhook is set, sends architecture.merged with the diff the
+// comment step kept.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { env, findComment, github, updateBranch, withoutImages } from './lib.mjs';
 
@@ -9,6 +13,8 @@ const token = env('GITHUB_TOKEN');
 const number = Number(env('PR_NUMBER'));
 const branch = process.env.PREVIEWS_BRANCH || 'archtrail-previews';
 const server = process.env.GITHUB_SERVER_URL || 'https://github.com';
+const webhookUrl = process.env.ARCHTRAIL_WEBHOOK_URL || '';
+const merged = process.env.MERGED === 'true';
 if (!Number.isInteger(number) || number <= 0) throw new Error('PR_NUMBER is not a pull request number');
 
 const client = github({ token });
@@ -16,10 +22,15 @@ const branchExists = await client
   .request('GET', `/repos/${repo}/branches/${encodeURIComponent(branch)}`)
   .then(() => true, () => false);
 
+let keptDiff;
 if (branchExists) {
   const pushed = updateBranch(
     { repo, branch, token, server, message: `Remove preview images of #${number}` },
-    (dir) => rmSync(join(dir, `pr-${number}`), { recursive: true, force: true }),
+    (dir) => {
+      const kept = join(dir, `pr-${number}`, 'diff.json');
+      if (existsSync(kept)) keptDiff = readFileSync(kept, 'utf8');
+      rmSync(join(dir, `pr-${number}`), { recursive: true, force: true });
+    },
   );
   console.log(pushed ? `Removed the preview images of #${number}.` : `#${number} had no preview images.`);
 }
@@ -30,5 +41,20 @@ if (comment) {
   if (body !== comment.body) {
     await client.request('PATCH', `/repos/${repo}/issues/comments/${comment.id}`, { body });
     console.log(`Updated ${comment.html_url}`);
+  }
+}
+
+if (merged && webhookUrl && keptDiff !== undefined) {
+  const file = join(mkdtempSync(join(tmpdir(), 'archtrail-')), 'diff.json');
+  writeFileSync(file, keptDiff);
+  const args = ['notify', 'architecture.merged', '--from-json', file, '--pull-request', String(number)];
+  if (process.env.PR_TITLE) args.push('--pull-request-title', process.env.PR_TITLE);
+  if (process.env.PR_URL) args.push('--pull-request-url', process.env.PR_URL);
+  // The diff is re-checked field by field by archtrail, as in the comment step.
+  const result = spawnSync('bash', ['-c', `${env('ARCHTRAIL')} "$@"`, 'archtrail', ...args], {
+    stdio: 'inherit',
+  });
+  if (result.status !== 0) {
+    console.log('::warning::The architecture.merged webhook was not delivered.');
   }
 }

@@ -1,4 +1,5 @@
-# Removes a pull request's preview images when it is closed or merged. Checks out nothing.
+# Removes a pull request's preview images when it is closed or merged. Runs no code from
+# the pull request.
 name: Architecture cleanup
 
 on:

@@ -1,0 +1,77 @@
+name: archtrail pages
+description: >-
+  Builds the archtrail site of the repository's architecture diagrams and deploys it to
+  GitHub Pages. Run it on pushes to the default branch, in a job with the github-pages
+  environment and pages: write, id-token: write permissions.
+author: archtrail
+branding:
+  icon: globe
+  color: red
+
+inputs:
+  version:
+    description: archtrail version to run, a Docker image tag of ghcr.io/archtrail/archtrail.
+    default: "0"
+  cli:
+    description: >-
+      Command that runs archtrail instead of the Docker image, for example
+      `npx --yes @archtrail/cli@0.4.0`. Rendering then uses PLANTUML_JAR, PLANTUML_SERVER
+      or KROKI_URL from the environment.
+    default: ""
+  source:
+    description: Diagrams directory. Default the `source` of archtrail.config.yml, else docs/architecture.
+    default: ""
+  cache:
+    description: Keep rendered diagrams between runs with actions/cache.
+    default: "true"
+
+outputs:
+  page-url:
+    description: URL of the deployed site.
+    value: ${{ steps.deployment.outputs.page_url }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.cache == 'true'
+      uses: actions/cache@v6
+      with:
+        path: .archtrail-cache
+        key: archtrail-${{ hashFiles(format('{0}/**', inputs.source || 'docs/architecture')) }}
+        restore-keys: archtrail-
+
+    - id: build
+      name: Build the site
+      shell: bash
+      env:
+        INPUT_CLI: ${{ inputs.cli }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        IMAGE: ghcr.io/archtrail/archtrail:${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+          echo "::notice::Shallow clone: each diagram's history is incomplete. Check out with fetch-depth: 0."
+        fi
+        site="$RUNNER_TEMP/archtrail-pages"
+        rm -rf "$site" && mkdir -p "$site"
+        if [[ -n "$INPUT_CLI" ]]; then
+          args=(build --out "$site")
+          [[ -n "$INPUT_SOURCE" ]] && args+=("$INPUT_SOURCE")
+          # shellcheck disable=SC2086 # the command is meant to be split
+          $INPUT_CLI "${args[@]}"
+        else
+          args=(build --out /site)
+          [[ -n "$INPUT_SOURCE" ]] && args+=("$INPUT_SOURCE")
+          touch "$GITHUB_STEP_SUMMARY"
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -v "$site:/site" \
+            -v "$GITHUB_STEP_SUMMARY:/summary" -e GITHUB_STEP_SUMMARY=/summary \
+            "$IMAGE" "${args[@]}"
+        fi
+        echo "dir=$site" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: ${{ steps.build.outputs.dir }}
+
+    - id: deployment
+      uses: actions/deploy-pages@v5

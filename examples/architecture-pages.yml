@@ -1,0 +1,29 @@
+# Publishes the architecture site on GitHub Pages on every push to main. Set
+# Settings > Pages > Source to "GitHub Actions" once.
+name: Architecture site
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page-url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # each diagram's history
+      - id: pages
+        uses: archtrail/action/pages@v0

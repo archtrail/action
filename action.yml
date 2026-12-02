@@ -37,6 +37,14 @@ inputs:
   artifact-name:
     description: Name of the artifact the comment step reads.
     default: archtrail-diff
+  strict:
+    description: >-
+      Fail when code marked by the `strict` rules of archtrail.config.yml changed without
+      its diagrams. The comment still shows what changed, and why it failed.
+    default: "false"
+  strict-skip-label:
+    description: A pull request with this label passes strict mode anyway.
+    default: no-architecture-change
 
 outputs:
   changed:
@@ -45,6 +53,9 @@ outputs:
   diagrams:
     description: Number of changed diagrams.
     value: ${{ steps.diff.outputs.diagrams }}
+  strict-failed:
+    description: '"true" when strict mode found code changed without its diagrams.'
+    value: ${{ steps.diff.outputs.strict-failed }}
 
 runs:
   using: composite
@@ -58,6 +69,7 @@ runs:
         PR_BASE: ${{ github.event.pull_request.base.sha }}
         INPUT_BASE: ${{ inputs.base }}
         INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_STRICT: ${{ inputs.strict }}
       run: |
         set -euo pipefail
         if [[ -z "$PR_NUMBER" ]]; then
@@ -90,9 +102,10 @@ runs:
         source="${source:-docs/architecture}"
         echo "source=$source" >> "$GITHUB_OUTPUT"
 
-        # Most pull requests change no diagram: say so without starting archtrail.
+        # Most pull requests change no diagram: say so without starting archtrail. In
+        # strict mode, archtrail also checks the code, so it always runs.
         skip=false
-        if git diff --quiet "$base" HEAD -- "$source"; then
+        if [[ "$INPUT_STRICT" != "true" ]] && git diff --quiet "$base" HEAD -- "$source"; then
           skip=true
           echo "No file under $source changed."
         fi
@@ -110,9 +123,13 @@ runs:
         INPUT_CLI: ${{ inputs.cli }}
         INPUT_SOURCE: ${{ inputs.source }}
         INPUT_IMAGES: ${{ inputs.images }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        SKIP_LABEL: ${{ inputs.strict-skip-label }}
+        LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         IMAGE: ghcr.io/archtrail/archtrail:${{ inputs.version }}
       run: |
         set -euo pipefail
+        echo "strict-failed=false" >> "$GITHUB_OUTPUT"
         if [[ "$SKIP" == "true" ]]; then
           echo "changed=false" >> "$GITHUB_OUTPUT"
           echo "diagrams=0" >> "$GITHUB_OUTPUT"
@@ -120,11 +137,23 @@ runs:
         fi
         args=(diff "$RANGE" --format json)
         [[ -n "$INPUT_SOURCE" ]] && args+=("$INPUT_SOURCE")
+        if [[ "$INPUT_STRICT" == "true" ]]; then
+          # Labels are set by people with write access, never by a fork.
+          if node -e 'process.exit(JSON.parse(process.argv[1] || "[]").includes(process.argv[2]) ? 0 : 1)' "$LABELS" "$SKIP_LABEL"; then
+            echo "Strict mode skipped: the pull request is labelled $SKIP_LABEL."
+          else
+            args+=(--strict)
+          fi
+        fi
+
+        # Exit code 1 with --strict: code changed without its diagrams. The diff is still
+        # written, so the comment can say so; the job fails after the upload.
+        status=0
 
         if [[ -n "$INPUT_CLI" ]]; then
           [[ "$INPUT_IMAGES" == "true" ]] && args+=(--images "$OUT/images")
           # shellcheck disable=SC2086 # the command is meant to be split
-          $INPUT_CLI "${args[@]}" > "$OUT/diff.json"
+          $INPUT_CLI "${args[@]}" > "$OUT/diff.json" || status=$?
         else
           [[ "$INPUT_IMAGES" == "true" ]] && args+=(--images /out/images)
           touch "$GITHUB_STEP_SUMMARY"
@@ -132,8 +161,12 @@ runs:
             -v "$GITHUB_WORKSPACE:/work" -w /work \
             -v "$OUT:/out" \
             -v "$GITHUB_STEP_SUMMARY:/summary" -e GITHUB_STEP_SUMMARY=/summary \
-            "$IMAGE" "${args[@]}" > "$OUT/diff.json"
+            "$IMAGE" "${args[@]}" > "$OUT/diff.json" || status=$?
         fi
+        if [[ "$status" -ne 0 && ! ( "$status" -eq 1 && " ${args[*]} " == *" --strict "* ) ]]; then
+          exit "$status"
+        fi
+        [[ "$status" -eq 1 ]] && echo "strict-failed=true" >> "$GITHUB_OUTPUT"
         count=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).diagrams.length)' "$OUT/diff.json")
         echo "diagrams=$count" >> "$GITHUB_OUTPUT"
         echo "changed=$([[ "$count" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -176,3 +209,12 @@ runs:
         name: archtrail-site
         path: ${{ steps.site.outputs.dir }}
         retention-days: 7
+
+    - name: Strict mode
+      if: steps.diff.outputs.strict-failed == 'true'
+      shell: bash
+      env:
+        SKIP_LABEL: ${{ inputs.strict-skip-label }}
+      run: |
+        echo "::error title=archtrail strict mode::Code that the architecture describes changed without its diagrams (see the job summary). Update them, or label the pull request $SKIP_LABEL."
+        exit 1

@@ -24,6 +24,14 @@ inputs:
   github-token:
     description: Token that can write comments and push the previews branch.
     default: ${{ github.token }}
+  webhook-url:
+    description: >-
+      Send an architecture.changed webhook event here when a pull request changes the
+      model, and keep what archtrail/action/cleanup needs for architecture.merged.
+    default: ""
+  webhook-secret:
+    description: Secret that signs the webhook body (X-Archtrail-Signature-256). Pass a repository secret.
+    default: ""
 
 outputs:
   comment-url:
@@ -47,7 +55,9 @@ runs:
           echo "::error::archtrail/action/comment runs on workflow_run events (this is $EVENT)."
           exit 1
         fi
-        if [[ "$RUN_EVENT" != "pull_request" || "$CONCLUSION" != "success" ]]; then
+        # A failed run may be strict mode saying code changed without its diagrams: its
+        # artifact is there, and the comment says why it failed.
+        if [[ "$RUN_EVENT" != "pull_request" || ( "$CONCLUSION" != "success" && "$CONCLUSION" != "failure" ) ]]; then
           echo "The diff run was a $RUN_EVENT run that ended in $CONCLUSION: nothing to comment."
           echo "go=false" >> "$GITHUB_OUTPUT"
         else
@@ -74,6 +84,8 @@ runs:
         RUN_URL: ${{ github.event.workflow_run.html_url }}
         PREVIEWS_BRANCH: ${{ inputs.previews-branch }}
         ARCHTRAIL: ${{ inputs.cli || format('npx --yes --package @archtrail/cli@{0} archtrail', inputs.version) }}
+        ARCHTRAIL_WEBHOOK_URL: ${{ inputs.webhook-url }}
+        ARCHTRAIL_WEBHOOK_SECRET: ${{ inputs.webhook-secret }}
       run: node "$GITHUB_ACTION_PATH/../scripts/comment.mjs"
 
     - if: steps.check.outputs.go == 'true' && steps.download.outcome != 'success'

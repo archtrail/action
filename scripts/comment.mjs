@@ -5,7 +5,7 @@
 // untrusted: the pull request number is checked against the commit that triggered the
 // run, images are validated and sanitized, and the diff is re-read field by field by
 // `archtrail diff --from-json`. No code from the pull request runs here.
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -29,6 +29,19 @@ const archtrail = env('ARCHTRAIL');
 const branch = process.env.PREVIEWS_BRANCH || 'archtrail-previews';
 const server = process.env.GITHUB_SERVER_URL || 'https://github.com';
 const client = github({ token });
+const webhookUrl = process.env.ARCHTRAIL_WEBHOOK_URL || '';
+
+/** Runs archtrail; exit codes other than `ok` are errors. Its own errors go to the log. */
+function cli(args, ok = [0]) {
+  const result = spawnSync('bash', ['-c', `${archtrail} "$@"`, 'archtrail', ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (result.error) throw result.error;
+  if (!ok.includes(result.status)) throw new Error(`archtrail ${args[0]} failed with exit code ${result.status}`);
+  return result.stdout;
+}
 
 function output(name, value) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
@@ -54,15 +67,19 @@ async function main() {
   const diffFile = join(artifact, 'diff.json');
   const hasDiff = existsSync(diffFile) && meta.skipped !== true;
   let changed = 0;
+  let strict = 0;
   if (hasDiff) {
-    const diagrams = JSON.parse(readFileSync(diffFile, 'utf8')).diagrams;
-    if (!Array.isArray(diagrams)) throw new Error('diff.json: "diagrams" is not a list');
-    changed = diagrams.length;
+    const saved = JSON.parse(readFileSync(diffFile, 'utf8'));
+    if (!Array.isArray(saved.diagrams)) throw new Error('diff.json: "diagrams" is not a list');
+    changed = saved.diagrams.length;
+    strict = Array.isArray(saved.strict) ? saved.strict.length : 0;
   }
   output('changed', changed > 0);
+  // `archtrail diff --from-json` exits with 1 when strict mode found something.
+  const ok = strict > 0 ? [0, 1] : [0];
 
   const existing = await findComment(client, repo, number);
-  if (changed === 0 && !existing) {
+  if (changed === 0 && strict === 0 && !existing) {
     console.log('No architecture changes, and no earlier comment to update.');
     return;
   }
@@ -90,9 +107,14 @@ async function main() {
     }
   }
 
+  // For architecture.merged, archtrail/action/cleanup re-sends this diff when the pull
+  // request is merged: keep it, as archtrail re-wrote it after checking every field.
+  const keepDiff = webhookUrl !== '' && changed > 0;
+  const checkedDiff = keepDiff ? cli(['diff', '--from-json', diffFile, '--format', 'json'], ok) : '';
+
   const folder = `pr-${number}/${headSha}`;
   let imagesUrl;
-  if (images.size > 0) {
+  if (images.size > 0 || keepDiff) {
     updateBranch(
       { repo, branch, token, server, message: `Preview images for #${number} at ${headSha.slice(0, 7)}` },
       (dir) => {
@@ -100,6 +122,7 @@ async function main() {
         rmSync(join(dir, `pr-${number}`), { recursive: true, force: true });
         mkdirSync(join(dir, folder), { recursive: true });
         for (const [name, svg] of images) writeFileSync(join(dir, folder, name), svg);
+        if (keepDiff) writeFileSync(join(dir, `pr-${number}`, 'diff.json'), checkedDiff);
         const readme = join(dir, 'README.md');
         if (!existsSync(readme)) {
           writeFileSync(
@@ -110,22 +133,19 @@ async function main() {
       },
     );
     // `/raw/` works for private repositories too: GitHub sends readers with access on to the file.
-    imagesUrl = `${server}/${repo}/raw/${branch}/${folder}`;
+    if (images.size > 0) imagesUrl = `${server}/${repo}/raw/${branch}/${folder}`;
   }
 
   // --- The comment. --------------------------------------------------------------------
   let body;
-  if (changed === 0) {
+  if (changed === 0 && strict === 0) {
     body = `### Architecture changes\n\nNo architecture changes in this pull request any more.`;
   } else {
     const args = ['diff', '--from-json', diffFile, '--format', 'markdown'];
     if (imagesUrl) args.push('--images-url', imagesUrl);
     // Issue keys in the title (PAY-123) are linked when the config file sets tickets.url.
     if (typeof pull.title === 'string') args.push('--ticket-text', pull.title.slice(0, 500));
-    const markdown = execFileSync('bash', ['-c', `${archtrail} "$@"`, 'archtrail', ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
-    });
+    const markdown = cli(args, ok);
     // Replace the CLI's heading and range line with one about the pull request.
     const sections = markdown.trim().split('\n\n').slice(2);
     body = [
@@ -144,4 +164,17 @@ async function main() {
     : await client.request('POST', `/repos/${repo}/issues/${number}/comments`, { body });
   output('comment-url', comment.html_url);
   console.log(`${existing ? 'Updated' : 'Wrote'} ${comment.html_url}`);
+
+  if (webhookUrl && changed > 0) {
+    try {
+      cli([
+        'notify', 'architecture.changed', '--from-json', diffFile,
+        '--pull-request', String(number),
+        ...(typeof pull.title === 'string' ? ['--pull-request-title', pull.title] : []),
+        ...(typeof pull.html_url === 'string' ? ['--pull-request-url', pull.html_url] : []),
+      ]);
+    } catch (error) {
+      console.log(`::warning::The architecture.changed webhook was not delivered: ${error.message}`);
+    }
+  }
 }

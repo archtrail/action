@@ -2,7 +2,7 @@
 // bare repository standing in for the previews branch remote.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,7 @@ before(async () => {
       };
       const url = req.url.split('?')[0];
       if (req.method === 'GET' && url === `/repos/${REPO}/pulls/7`) {
-        return send(200, { head: { sha: state.headSha }, base: { ref: 'main' }, title: 'PAY-9 Refunds' });
+        return send(200, { head: { sha: state.headSha }, base: { ref: 'main' }, title: 'PAY-9 Refunds', html_url: 'https://x/pull/7' });
       }
       if (req.method === 'GET' && url === `/repos/${REPO}/issues/7/comments`) {
         return send(200, state.comments);
@@ -63,21 +63,32 @@ beforeEach(() => {
   execFileSync('git', ['init', '-q', '--bare', join(root, 'remotes', 'acme', 'shop.git')]);
 });
 
-function artifact({ meta = { pr: 7, skipped: false }, diagrams = [{ id: 'shop' }], images = {} } = {}) {
+function artifact({ meta = { pr: 7, skipped: false }, diagrams = [{ id: 'shop' }], images = {}, strict } = {}) {
   const dir = join(root, 'artifact');
   mkdirSync(join(dir, 'images'), { recursive: true });
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta));
-  writeFileSync(join(dir, 'diff.json'), JSON.stringify({ diagrams }));
+  writeFileSync(join(dir, 'diff.json'), JSON.stringify({ diagrams, ...(strict && { strict }) }));
   for (const [name, content] of Object.entries(images)) writeFileSync(join(dir, 'images', name), content);
   return dir;
 }
 
-/** A stand-in for `archtrail diff --from-json`: echoes its arguments as the Markdown. */
+/**
+ * A stand-in for archtrail: `diff --format markdown` echoes its arguments as the Markdown
+ * (and exits with FAKE_EXIT), `diff --format json` prints a re-checked diff, and
+ * `notify` logs its arguments to notify.log.
+ */
 function fakeCli() {
   const file = join(root, 'fake-cli.mjs');
   writeFileSync(
     file,
-    "const a = process.argv.slice(2); console.log(['### archtrail diff', 'Comparing x with y.', 'ARGS ' + a.join(' ')].join('\\n\\n'));",
+    [
+      "import { appendFileSync } from 'node:fs';",
+      'const a = process.argv.slice(2);',
+      "if (a[0] === 'notify') { appendFileSync(process.env.NOTIFY_LOG, a.join(' ') + '\\n'); process.exit(0); }",
+      "if (a.includes('json')) { console.log('{\"checked\":true}'); process.exit(0); }",
+      "console.log(['### archtrail diff', 'Comparing x with y.', 'ARGS ' + a.join(' ')].join('\\n\\n'));",
+      'process.exit(Number(process.env.FAKE_EXIT || 0));',
+    ].join('\n'),
   );
   return `node ${JSON.stringify(file)}`;
 }
@@ -109,7 +120,16 @@ const commentEnv = (dir) => ({
   HEAD_SHA: HEAD,
   RUN_URL: 'https://x/run/1',
   ARCHTRAIL: fakeCli(),
+  NOTIFY_LOG: join(root, 'notify.log'),
 });
+
+const notified = () => {
+  try {
+    return readFileSync(join(root, 'notify.log'), 'utf8').trim().split('\n').filter(Boolean);
+  } catch {
+    return [];
+  }
+};
 
 function previews(...args) {
   return execFileSync('git', ['--git-dir', join(root, 'remotes', 'acme', 'shop.git'), ...args], {
@@ -169,4 +189,32 @@ test('says so when an earlier comment is now out of date', async () => {
 
 test('refuses an artifact with a forged pull request number', async () => {
   await assert.rejects(run('comment.mjs', commentEnv(artifact({ meta: { pr: '7; rm -rf /' } }))), /not a pull request number/);
+});
+
+test('comments when strict mode failed, even without diagram changes', async () => {
+  const dir = artifact({ diagrams: [], strict: [{ files: ['services/pay/api.ts'], diagrams: [] }] });
+  await run('comment.mjs', { ...commentEnv(dir), FAKE_EXIT: '1' });
+  assert.equal(state.comments.length, 1);
+  assert.match(state.comments[0].body, /ARGS diff --from-json/);
+  assert.deepEqual(notified(), []);
+});
+
+test('sends architecture.changed, keeps the checked diff, and architecture.merged on merge', async () => {
+  const env = { ...commentEnv(artifact()), ARCHTRAIL_WEBHOOK_URL: 'https://hooks.example/x' };
+  await run('comment.mjs', env);
+  assert.equal(previews('show', 'archtrail-previews:pr-7/diff.json').trim(), '{"checked":true}');
+  assert.equal(notified().length, 1);
+  assert.match(notified()[0], /^notify architecture.changed --from-json .*diff.json --pull-request 7 --pull-request-title PAY-9 Refunds --pull-request-url https:..x.pull.7$/);
+
+  await run('cleanup.mjs', { PR_NUMBER: '7', MERGED: 'true', PR_TITLE: 'PAY-9 Refunds', ARCHTRAIL: env.ARCHTRAIL, NOTIFY_LOG: env.NOTIFY_LOG, ARCHTRAIL_WEBHOOK_URL: 'https://hooks.example/x' });
+  assert.equal(notified().length, 2);
+  assert.match(notified()[1], /^notify architecture.merged --from-json .*diff.json --pull-request 7 --pull-request-title PAY-9 Refunds$/);
+  assert.equal(previews('ls-tree', '-r', '--name-only', 'archtrail-previews').trim(), 'README.md');
+});
+
+test('sends nothing for a pull request closed without merging', async () => {
+  const env = { ...commentEnv(artifact()), ARCHTRAIL_WEBHOOK_URL: 'https://hooks.example/x' };
+  await run('comment.mjs', env);
+  await run('cleanup.mjs', { PR_NUMBER: '7', MERGED: 'false', ARCHTRAIL: env.ARCHTRAIL, NOTIFY_LOG: env.NOTIFY_LOG, ARCHTRAIL_WEBHOOK_URL: 'https://hooks.example/x' });
+  assert.equal(notified().length, 1);
 });

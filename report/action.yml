@@ -1,0 +1,129 @@
+name: archtrail report
+description: >-
+  Attaches the architecture audit report (every change to each diagram since the previous
+  release, with pull requests, approvals, tickets and decisions) to a GitHub Release, as
+  Markdown and JSON.
+author: archtrail
+branding:
+  icon: file-text
+  color: red
+
+inputs:
+  version:
+    description: archtrail version to run, a Docker image tag of ghcr.io/archtrail/archtrail. Needs 0.4 or later.
+    default: "0"
+  cli:
+    description: Command that runs archtrail instead of the Docker image, e.g. `npx --yes @archtrail/cli@0.4.0`.
+    default: ""
+  source:
+    description: Diagrams directory. Default the `source` of archtrail.config.yml, else docs/architecture.
+    default: ""
+  tag:
+    description: Release tag. Default the tag of the release that triggered the workflow.
+    default: ""
+  asset-name:
+    description: Base name of the attached files, <name>.md and <name>.json.
+    default: architecture-report
+  github-token:
+    description: Token that can read pull requests and upload release assets.
+    default: ${{ github.token }}
+  webhook-url:
+    description: Also send a report.published webhook event here.
+    default: ""
+  webhook-secret:
+    description: Secret that signs the webhook body (X-Archtrail-Signature-256). Pass a repository secret.
+    default: ""
+
+outputs:
+  markdown:
+    description: Path of the Markdown report.
+    value: ${{ steps.report.outputs.markdown }}
+  json:
+    description: Path of the JSON report.
+    value: ${{ steps.report.outputs.json }}
+
+runs:
+  using: composite
+  steps:
+    - id: report
+      name: Write the report
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        NAME: ${{ inputs.asset-name }}
+        INPUT_CLI: ${{ inputs.cli }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        IMAGE: ghcr.io/archtrail/archtrail:${{ inputs.version }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$TAG" ]]; then
+          echo "::error::archtrail/action/report needs a release: run it on release events, or set tag."
+          exit 1
+        fi
+        if [[ ! "$NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::asset-name may only contain letters, digits, '.', '_' and '-'."
+          exit 1
+        fi
+        if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+          git fetch -q --unshallow --tags origin
+        fi
+        git fetch -q --tags origin 2>/dev/null || true
+        git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null || {
+          echo "::error::No tag $TAG in this repository."
+          exit 1
+        }
+        # The changes since the previous release; the whole history for the first one.
+        previous=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+        if [[ -n "$previous" ]]; then range="$previous..$TAG"; else range="..$TAG"; fi
+        echo "Reporting $range"
+
+        out="$RUNNER_TEMP/archtrail-report"
+        rm -rf "$out" && mkdir -p "$out"
+        # report <range> -o <file> [options] [source], in the Docker image or with the CLI.
+        run() {
+          local file=$1
+          shift
+          local extra=("$@")
+          [[ -n "$INPUT_SOURCE" ]] && extra+=("$INPUT_SOURCE")
+          if [[ -n "$INPUT_CLI" ]]; then
+            # shellcheck disable=SC2086 # the command is meant to be split
+            $INPUT_CLI report "$range" -o "$out/$file" "${extra[@]}"
+          else
+            docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -v "$out:/out" \
+              -e GITHUB_TOKEN -e GITHUB_REPOSITORY -e GITHUB_API_URL \
+              "$IMAGE" report "$range" -o "/out/$file" "${extra[@]}"
+          fi
+        }
+        run "$NAME.md"
+        run "$NAME.json" --format json
+        echo "markdown=$out/$NAME.md" >> "$GITHUB_OUTPUT"
+        echo "json=$out/$NAME.json" >> "$GITHUB_OUTPUT"
+        echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        cat "$out/$NAME.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Attach it to the release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ steps.report.outputs.tag }}
+        MARKDOWN: ${{ steps.report.outputs.markdown }}
+        JSON: ${{ steps.report.outputs.json }}
+      run: gh release upload "$TAG" "$MARKDOWN" "$JSON" --clobber --repo "$GITHUB_REPOSITORY"
+
+    - name: Send report.published
+      if: inputs.webhook-url != ''
+      continue-on-error: true
+      shell: bash
+      env:
+        ARCHTRAIL: ${{ inputs.cli || format('npx --yes --package @archtrail/cli@{0} archtrail', inputs.version) }}
+        ARCHTRAIL_WEBHOOK_URL: ${{ inputs.webhook-url }}
+        ARCHTRAIL_WEBHOOK_SECRET: ${{ inputs.webhook-secret }}
+        TAG: ${{ steps.report.outputs.tag }}
+        JSON: ${{ steps.report.outputs.json }}
+        RELEASE_URL: ${{ github.event.release.html_url }}
+      run: |
+        args=(notify report.published --report "$JSON" --release-tag "$TAG")
+        [[ -n "$RELEASE_URL" ]] && args+=(--release-url "$RELEASE_URL")
+        # shellcheck disable=SC2086
+        $ARCHTRAIL "${args[@]}"

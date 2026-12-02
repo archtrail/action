@@ -105,6 +105,13 @@ Outputs: `changed` (`true` when a diagram changed) and `diagrams` (how many).
 
 Outputs: `comment-url`, `changed`.
 
+With the default branch checked out first (as in [the example](examples/architecture-comment.yml)), the comment also:
+
+- names the **owners** of each changed diagram, from its `owner` in `architecture.yml` or else from `CODEOWNERS`, and the other diagrams that show a changed element, with their owners;
+- links **tickets**: issue keys such as `PAY-123` in the commit messages and the pull request title, when `archtrail.config.yml` sets `tickets.url` (e.g. `https://acme.atlassian.net/browse/{key}`). No API calls, no tokens.
+
+Both come from the default branch's files, never from the pull request, so a pull request cannot choose whom the comment mentions. Needs archtrail 0.4 or later.
+
 ### `archtrail/action/cleanup`
 
 Inputs `previews-branch` and `github-token`, as above.
@@ -115,6 +122,7 @@ A workflow triggered by `pull_request` from a fork runs the fork's code with a r
 
 - the diff runs on `pull_request`, read-only, and only produces an artifact;
 - the comment runs on `workflow_run` with write access, runs no code from the pull request, and treats the artifact as untrusted: the pull request number must belong to the commit that triggered the run, image names must match `<id>.before.svg` / `<id>.after.svg`, images must be SVG and are stripped of scripts, event handlers and external links, and `archtrail diff --from-json` rebuilds the diff field by field, refusing anything unexpected;
+- owners and ticket links come from the default branch's checkout, and labels from the pull request cannot mention anyone;
 - cleanup runs on `pull_request_target` but checks out nothing.
 
 Preview images live on their own branch, so they never touch your code branches. For private repositories, comment images are served through `github.com/<owner>/<repo>/raw/…`, which only people with access to the repository can open.

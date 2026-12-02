@@ -29,7 +29,7 @@ before(async () => {
       };
       const url = req.url.split('?')[0];
       if (req.method === 'GET' && url === `/repos/${REPO}/pulls/7`) {
-        return send(200, { head: { sha: state.headSha }, base: { ref: 'main' } });
+        return send(200, { head: { sha: state.headSha }, base: { ref: 'main' }, title: 'PAY-9 Refunds' });
       }
       if (req.method === 'GET' && url === `/repos/${REPO}/issues/7/comments`) {
         return send(200, state.comments);
@@ -131,7 +131,7 @@ test('writes one comment, publishes sanitized images, and updates it in place', 
   const body = state.comments[0].body;
   assert.ok(body.startsWith('<!-- archtrail:diff -->\n### Architecture changes\n\nCompared with `main`.'));
   assert.ok(!body.includes('Comparing x with y.'));
-  assert.match(body, /ARGS diff --from-json .*diff\.json --format markdown --images-url file:.*\/acme\/shop\/raw\/archtrail-previews\/pr-7\/a{40}/);
+  assert.match(body, /ARGS diff --from-json .*diff\.json --format markdown --images-url file:.*\/acme\/shop\/raw\/archtrail-previews\/pr-7\/a{40} --ticket-text PAY-9 Refunds/);
   assert.ok(body.includes('[workflow run](https://x/run/1)'));
   assert.equal(previews('ls-tree', '-r', '--name-only', 'archtrail-previews').trim().split('\n').sort().join(','),
     `README.md,pr-7/${HEAD}/shop.after.svg`);

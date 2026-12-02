@@ -19,4 +19,9 @@ jobs:
   comment:
     runs-on: ubuntu-latest
     steps:
+      # The default branch, never the pull request: its CODEOWNERS and archtrail config
+      # decide whom the comment names and how tickets are linked. Nothing in it is run.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: archtrail/action/comment@v0

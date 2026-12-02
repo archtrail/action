@@ -120,6 +120,8 @@ async function main() {
   } else {
     const args = ['diff', '--from-json', diffFile, '--format', 'markdown'];
     if (imagesUrl) args.push('--images-url', imagesUrl);
+    // Issue keys in the title (PAY-123) are linked when the config file sets tickets.url.
+    if (typeof pull.title === 'string') args.push('--ticket-text', pull.title.slice(0, 500));
     const markdown = execFileSync('bash', ['-c', `${archtrail} "$@"`, 'archtrail', ...args], {
       encoding: 'utf8',
       env: { ...process.env, GITHUB_STEP_SUMMARY: '' },

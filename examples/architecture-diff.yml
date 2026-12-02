@@ -1,0 +1,18 @@
+# Compares the diagrams of every pull request with its base. Read-only: safe for pull
+# requests from forks. The result is posted by architecture-comment.yml.
+name: Architecture diff
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: archtrail/action@v0

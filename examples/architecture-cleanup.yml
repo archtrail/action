@@ -1,0 +1,16 @@
+# Removes a pull request's preview images when it is closed or merged. Checks out nothing.
+name: Architecture cleanup
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: archtrail/action/cleanup@v0

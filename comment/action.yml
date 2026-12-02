@@ -1,0 +1,81 @@
+name: archtrail comment
+description: >-
+  Posts the result of archtrail/action as one pull request comment, updated in place, with
+  before/after images published on a previews branch. Runs on workflow_run, never runs code
+  from the pull request, and treats its artifact as untrusted.
+author: archtrail
+branding:
+  icon: message-square
+  color: red
+
+inputs:
+  version:
+    description: archtrail version that renders the comment (npm @archtrail/cli). Use the same as the diff step.
+    default: "0"
+  cli:
+    description: Command that runs archtrail instead of `npx --yes --package @archtrail/cli@<version> archtrail`.
+    default: ""
+  artifact-name:
+    description: Name of the artifact written by archtrail/action.
+    default: archtrail-diff
+  previews-branch:
+    description: Branch that holds the preview images. Each pull request's folder is removed when it closes.
+    default: archtrail-previews
+  github-token:
+    description: Token that can write comments and push the previews branch.
+    default: ${{ github.token }}
+
+outputs:
+  comment-url:
+    description: The comment, when one was written or updated.
+    value: ${{ steps.comment.outputs.comment-url }}
+  changed:
+    description: '"true" when some diagram changed.'
+    value: ${{ steps.comment.outputs.changed }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        RUN_EVENT: ${{ github.event.workflow_run.event }}
+        CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      run: |
+        if [[ "$EVENT" != "workflow_run" ]]; then
+          echo "::error::archtrail/action/comment runs on workflow_run events (this is $EVENT)."
+          exit 1
+        fi
+        if [[ "$RUN_EVENT" != "pull_request" || "$CONCLUSION" != "success" ]]; then
+          echo "The diff run was a $RUN_EVENT run that ended in $CONCLUSION: nothing to comment."
+          echo "go=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "go=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - id: download
+      if: steps.check.outputs.go == 'true'
+      uses: actions/download-artifact@v8
+      continue-on-error: true
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/archtrail-artifact
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ inputs.github-token }}
+
+    - id: comment
+      if: steps.check.outputs.go == 'true' && steps.download.outcome == 'success'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ARTIFACT_DIR: ${{ runner.temp }}/archtrail-artifact
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        RUN_URL: ${{ github.event.workflow_run.html_url }}
+        PREVIEWS_BRANCH: ${{ inputs.previews-branch }}
+        ARCHTRAIL: ${{ inputs.cli || format('npx --yes --package @archtrail/cli@{0} archtrail', inputs.version) }}
+      run: node "$GITHUB_ACTION_PATH/../scripts/comment.mjs"
+
+    - if: steps.check.outputs.go == 'true' && steps.download.outcome != 'success'
+      shell: bash
+      run: echo "::notice::No ${{ inputs.artifact-name }} artifact in the diff run, nothing to comment."

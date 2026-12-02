@@ -1,0 +1,31 @@
+name: archtrail cleanup
+description: >-
+  Removes a closed pull request's preview images from the previews branch and notes it in
+  the archtrail comment. Runs on pull_request_target (closed); checks out nothing.
+author: archtrail
+branding:
+  icon: trash-2
+  color: red
+
+inputs:
+  previews-branch:
+    description: Branch that holds the preview images.
+    default: archtrail-previews
+  github-token:
+    description: Token that can push the previews branch and edit comments.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PREVIEWS_BRANCH: ${{ inputs.previews-branch }}
+      run: |
+        if [[ -z "$PR_NUMBER" ]]; then
+          echo "::error::archtrail/action/cleanup runs on pull_request_target events with types: [closed]."
+          exit 1
+        fi
+        node "$GITHUB_ACTION_PATH/../scripts/cleanup.mjs"

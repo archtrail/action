@@ -1,0 +1,22 @@
+# Posts the result of "Architecture diff" on the pull request. Runs with write access, so it
+# never checks out or runs code from the pull request.
+name: Architecture comment
+
+on:
+  workflow_run:
+    workflows: [Architecture diff]
+    types: [completed]
+
+permissions:
+  actions: read # download the diff artifact
+  contents: write # publish preview images on the archtrail-previews branch
+  pull-requests: write # write the comment
+
+concurrency:
+  group: archtrail-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: archtrail/action/comment@v0

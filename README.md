@@ -6,7 +6,7 @@ Review architecture changes like code. On every pull request, [archtrail](https:
 - before and after images of each changed diagram, with everything that did not change faded and the changes framed and tagged **NEW**, **CHANGED** or **REMOVED**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/archtrail/archtrail/main/docs/images/visual-diff.png" alt="A diagram before and after a pull request: on the after image everything is faded except two new services, framed in red and tagged NEW." width="840">
+  <img src="https://raw.githubusercontent.com/archtrail/archtrail/main/docs/guide/images/visual-diff.png" alt="A diagram before and after a pull request: on the after image everything is faded except two new services, framed in red and tagged NEW." width="840">
 </p>
 
 > Needs archtrail 0.4 or later. Early development: inputs may change before v1.0.
@@ -142,7 +142,7 @@ Set **Settings → Pages → Source** to **GitHub Actions** once. Rendered diagr
 
 ## Webhooks
 
-Set `webhook-url` (and `webhook-secret`, from a repository secret) on `comment`, `cleanup` and `report` to send [archtrail webhook events](https://github.com/archtrail/archtrail/tree/main/packages/cli#archtrail-notify-event) to n8n, Zapier, Power Automate or your own endpoint:
+Set `webhook-url` (and `webhook-secret`, from a repository secret) on `comment`, `cleanup` and `report` to send [archtrail webhook events](https://archtrail.github.io/archtrail/p/guides-webhooks.html) to n8n, Zapier, Power Automate or your own endpoint:
 
 | Event                  | Sent by   | When                                          |
 | ---------------------- | --------- | --------------------------------------------- |
@@ -224,7 +224,7 @@ Outputs: `markdown`, `json` (paths of the report files).
 
 Inputs `version`, `cli`, `source` as for `archtrail/action`, and `cache` (`true`: keep rendered diagrams with `actions/cache`). Output: `page-url`.
 
-With `hub` (the hub repository, `owner/name`) and `hub-token` (a secret token allowed to dispatch to it), the step tells an [archtrail hub](https://github.com/archtrail/archtrail/tree/main/packages/cli#archtrail-hub-build) to gather this repository as soon as the site is deployed, with a `repository_dispatch` of type `archtrail-published`. A hub set up with `archtrail init --hub` listens for it. If the hub cannot be told, the step only warns.
+With `hub` (the hub repository, `owner/name`) and `hub-token` (a secret token allowed to dispatch to it), the step tells an [archtrail hub](https://archtrail.github.io/archtrail/p/guides-hub.html) to gather this repository as soon as the site is deployed, with a `repository_dispatch` of type `archtrail-published`. A hub set up with `archtrail init --hub` listens for it. If the hub cannot be told, the step only warns.
 
 ## Security
 

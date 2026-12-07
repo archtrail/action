@@ -133,6 +133,9 @@ jobs:
           fetch-depth: 0 # each diagram's history
       - id: pages
         uses: archtrail/action/pages@v0
+        # with:
+        #   hub: acme/architecture-hub # update the organization's hub right away
+        #   hub-token: ${{ secrets.ARCHTRAIL_HUB_DISPATCH_TOKEN }}
 ```
 
 Set **Settings → Pages → Source** to **GitHub Actions** once. Rendered diagrams are cached between runs.
@@ -220,6 +223,8 @@ Outputs: `markdown`, `json` (paths of the report files).
 ### `archtrail/action/pages`
 
 Inputs `version`, `cli`, `source` as for `archtrail/action`, and `cache` (`true`: keep rendered diagrams with `actions/cache`). Output: `page-url`.
+
+With `hub` (the hub repository, `owner/name`) and `hub-token` (a secret token allowed to dispatch to it), the step tells an [archtrail hub](https://github.com/archtrail/archtrail/tree/main/packages/cli#archtrail-hub-build) to gather this repository as soon as the site is deployed, with a `repository_dispatch` of type `archtrail-published`. A hub set up with `archtrail init --hub` listens for it. If the hub cannot be told, the step only warns.
 
 ## Security
 

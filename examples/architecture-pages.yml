@@ -27,3 +27,6 @@ jobs:
           fetch-depth: 0 # each diagram's history
       - id: pages
         uses: archtrail/action/pages@v0
+        # with:
+        #   hub: acme/architecture-hub # update the organization's hub right away
+        #   hub-token: ${{ secrets.ARCHTRAIL_HUB_DISPATCH_TOKEN }}

@@ -24,6 +24,16 @@ inputs:
   cache:
     description: Keep rendered diagrams between runs with actions/cache.
     default: "true"
+  hub:
+    description: >-
+      The architecture hub repository (owner/name) to tell after deploying, so it gathers
+      this repository right away instead of at its next scheduled build.
+    default: ""
+  hub-token:
+    description: >-
+      Token allowed to send a repository_dispatch to the hub repository, from a secret.
+      Needed with `hub`.
+    default: ""
 
 outputs:
   page-url:
@@ -75,3 +85,23 @@ runs:
 
     - id: deployment
       uses: actions/deploy-pages@v5
+
+    - if: inputs.hub != ''
+      name: Tell the architecture hub
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.hub-token }}
+        HUB: ${{ inputs.hub }}
+        REPOSITORY: ${{ github.repository }}
+      run: |
+        set -uo pipefail
+        if [[ -z "$GH_TOKEN" ]]; then
+          echo "::warning::hub is set but hub-token is empty: $HUB was not told about this deployment."
+          exit 0
+        fi
+        # The site is live either way: a hub that cannot be told only catches up at its next build.
+        if gh api "repos/$HUB/dispatches" -f event_type=archtrail-published           -f "client_payload[repository]=$REPOSITORY" > /dev/null; then
+          echo "Told $HUB to gather $REPOSITORY."
+        else
+          echo "::warning::Could not tell $HUB; it gathers this repository at its next scheduled build."
+        fi

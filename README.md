@@ -159,6 +159,26 @@ Set `webhook-url` (and `webhook-secret`, from a repository secret) on `comment`,
 
 Only these privileged jobs send events, so a pull request from a fork never sees the secret. For `architecture.merged`, the comment job keeps the checked diff on the previews branch (`pr-<number>/diff.json`) until the pull request closes; to name owners, check out the default branch in the cleanup job as in the comment job.
 
+### Slack, Teams, Jira and Linear
+
+`notify` sends the same events to the [native connectors](https://archtrail.github.io/archtrail/p/guides-webhooks.html#slack-teams-jira-and-linear) (archtrail 0.6 or later): Slack and Teams get a message on every change, mentioning the owners of the changed diagrams; Jira and Linear get a comment on each issue the change names, once it is merged. Give each one its secret:
+
+```yaml
+- uses: archtrail/action/comment@v0
+  with:
+    notify: slack,jira
+    slack-webhook-url: ${{ secrets.ARCHITECTURE_SLACK_WEBHOOK_URL }}
+
+- uses: archtrail/action/cleanup@v0
+  with:
+    notify: slack,jira
+    slack-webhook-url: ${{ secrets.ARCHITECTURE_SLACK_WEBHOOK_URL }}
+    jira-email: ${{ vars.JIRA_EMAIL }}
+    jira-token: ${{ secrets.JIRA_API_TOKEN }}
+```
+
+Mentions come from `connectors.slack.owners` and `connectors.teams.owners` in `archtrail.config.yml`, read from the default branch: check it out first, as in [the example](examples/architecture-comment.yml). Jira's site is `jira-url`, else the one of `tickets.url`.
+
 ## How it works
 
 1. **`archtrail/action`** (on `pull_request`, read-only) compares the pull request's merge commit with the branch it merges into, using the archtrail Docker image (`ghcr.io/archtrail/archtrail`, with Java, PlantUML and a browser for Mermaid). It uploads the result as the `archtrail-diff` artifact: `diff.json`, the images and the pull request number.
@@ -194,6 +214,8 @@ Outputs: `changed` (`true` when a diagram changed), `diagrams` (how many) and `s
 | `github-token`    | `${{ github.token }}` | Token that can comment and push the previews branch                      |
 | `webhook-url`     |                       | Send `architecture.changed` here ([webhooks](#webhooks))                 |
 | `webhook-secret`  |                       | Signs the webhook body; pass a secret                                    |
+| `notify`          |                       | Also send events to `slack`, `teams`, `jira`, `linear` ([connectors](#slack-teams-jira-and-linear)) |
+| `slack-webhook-url`, `teams-webhook-url`, `jira-url`, `jira-email`, `jira-token`, `linear-token` | | What each connector needs; pass secrets |
 
 Outputs: `comment-url`, `changed`.
 
@@ -206,7 +228,7 @@ Both come from the default branch's files, never from the pull request, so a pul
 
 ### `archtrail/action/cleanup`
 
-Inputs `previews-branch`, `github-token`, `webhook-url`, `webhook-secret`, `version` and `cli`, as above. The webhook sends `architecture.merged` for merged pull requests.
+Inputs `previews-branch`, `github-token`, `webhook-url`, `webhook-secret`, `notify` and the connector inputs, `version` and `cli`, as above. The webhook and the connectors get `architecture.merged` for merged pull requests.
 
 ### `archtrail/action/report`
 

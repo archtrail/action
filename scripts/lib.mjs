@@ -148,3 +148,25 @@ export function withoutImages(body) {
   const last = kept.pop();
   return [...kept, note, last].join('\n\n');
 }
+
+const CONNECTORS = ['webhook', 'slack', 'teams', 'jira', 'linear'];
+
+/**
+ * Where events go: the `notify` input (a list such as "slack, jira"), plus the webhook when
+ * `webhook-url` is set, as before `notify` existed.
+ *
+ * @throws When the list names an unknown connector.
+ */
+export function destinations(notify = '', webhookUrl = '') {
+  const names = notify
+    .split(/[\s,]+/)
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+  for (const name of names) {
+    if (!CONNECTORS.includes(name)) {
+      throw new Error(`notify: unknown connector "${name}"; known: ${CONNECTORS.join(', ')}`);
+    }
+  }
+  if (webhookUrl && !names.includes('webhook')) names.unshift('webhook');
+  return [...new Set(names)];
+}

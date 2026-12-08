@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { IMAGE_FILE, MARKER, sanitizeSvg, withoutImages } from '../scripts/lib.mjs';
+import { destinations, IMAGE_FILE, MARKER, sanitizeSvg, withoutImages } from '../scripts/lib.mjs';
 
 test('sanitizeSvg keeps a plain SVG', () => {
   const svg = '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/></svg>';
@@ -49,4 +49,12 @@ test('withoutImages drops image tables and adds a note before the footer', () =>
   assert.ok(result.endsWith('_Preview images were removed when the pull request was closed._\n\n<sub>footer</sub>'));
   assert.equal(withoutImages(result), result);
   assert.equal(withoutImages('not ours'), 'not ours');
+});
+
+test('destinations: the notify list, plus the webhook when its URL is set', () => {
+  assert.deepEqual(destinations('', ''), []);
+  assert.deepEqual(destinations('', 'https://hook'), ['webhook']);
+  assert.deepEqual(destinations('Slack, jira\nteams', ''), ['slack', 'jira', 'teams']);
+  assert.deepEqual(destinations('slack,webhook,slack', 'https://hook'), ['slack', 'webhook']);
+  assert.throws(() => destinations('slack,email', ''), /unknown connector "email"/);
 });

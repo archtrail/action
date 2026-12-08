@@ -32,6 +32,29 @@ inputs:
   webhook-secret:
     description: Secret that signs the webhook body (X-Archtrail-Signature-256). Pass a repository secret.
     default: ""
+  notify:
+    description: >-
+      Also send the events to these connectors, comma-separated: slack, teams, jira, linear
+      (and webhook, implied by webhook-url). Needs archtrail 0.6 or later.
+    default: ""
+  slack-webhook-url:
+    description: Slack incoming webhook, for notify slack. Pass a repository secret.
+    default: ""
+  teams-webhook-url:
+    description: Teams Workflows webhook, for notify teams. Pass a repository secret.
+    default: ""
+  jira-url:
+    description: Jira site, for notify jira, when not the one of tickets.url in the config file.
+    default: ""
+  jira-email:
+    description: Account of the Jira Cloud API token, for notify jira.
+    default: ""
+  jira-token:
+    description: Jira Cloud API token or Data Center personal access token, for notify jira. Pass a repository secret.
+    default: ""
+  linear-token:
+    description: Linear API key, for notify linear. Pass a repository secret.
+    default: ""
 
 outputs:
   comment-url:
@@ -86,6 +109,13 @@ runs:
         ARCHTRAIL: ${{ inputs.cli || format('npx --yes --package @archtrail/cli@{0} archtrail', inputs.version) }}
         ARCHTRAIL_WEBHOOK_URL: ${{ inputs.webhook-url }}
         ARCHTRAIL_WEBHOOK_SECRET: ${{ inputs.webhook-secret }}
+        ARCHTRAIL_NOTIFY: ${{ inputs.notify }}
+        ARCHTRAIL_SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook-url }}
+        ARCHTRAIL_TEAMS_WEBHOOK_URL: ${{ inputs.teams-webhook-url }}
+        ARCHTRAIL_JIRA_URL: ${{ inputs.jira-url }}
+        ARCHTRAIL_JIRA_EMAIL: ${{ inputs.jira-email }}
+        ARCHTRAIL_JIRA_TOKEN: ${{ inputs.jira-token }}
+        ARCHTRAIL_LINEAR_TOKEN: ${{ inputs.linear-token }}
       run: node "$GITHUB_ACTION_PATH/../scripts/comment.mjs"
 
     - if: steps.check.outputs.go == 'true' && steps.download.outcome != 'success'

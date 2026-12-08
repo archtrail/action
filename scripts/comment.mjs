@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  destinations,
   env,
   findComment,
   github,
@@ -29,7 +30,8 @@ const archtrail = env('ARCHTRAIL');
 const branch = process.env.PREVIEWS_BRANCH || 'archtrail-previews';
 const server = process.env.GITHUB_SERVER_URL || 'https://github.com';
 const client = github({ token });
-const webhookUrl = process.env.ARCHTRAIL_WEBHOOK_URL || '';
+// Where architecture.changed goes; the issue trackers only hear of merged changes.
+const sendTo = destinations(process.env.ARCHTRAIL_NOTIFY, process.env.ARCHTRAIL_WEBHOOK_URL);
 
 /** Runs archtrail; exit codes other than `ok` are errors. Its own errors go to the log. */
 function cli(args, ok = [0]) {
@@ -109,7 +111,7 @@ async function main() {
 
   // For architecture.merged, archtrail/action/cleanup re-sends this diff when the pull
   // request is merged: keep it, as archtrail re-wrote it after checking every field.
-  const keepDiff = webhookUrl !== '' && changed > 0;
+  const keepDiff = sendTo.length > 0 && changed > 0;
   const checkedDiff = keepDiff ? cli(['diff', '--from-json', diffFile, '--format', 'json'], ok) : '';
 
   const folder = `pr-${number}/${headSha}`;
@@ -165,16 +167,18 @@ async function main() {
   output('comment-url', comment.html_url);
   console.log(`${existing ? 'Updated' : 'Wrote'} ${comment.html_url}`);
 
-  if (webhookUrl && changed > 0) {
+  if (sendTo.length > 0 && changed > 0) {
     try {
       cli([
         'notify', 'architecture.changed', '--from-json', diffFile,
         '--pull-request', String(number),
         ...(typeof pull.title === 'string' ? ['--pull-request-title', pull.title] : []),
         ...(typeof pull.html_url === 'string' ? ['--pull-request-url', pull.html_url] : []),
+        // Without --to, older archtrail versions still send the webhook.
+        ...(sendTo.join(',') === 'webhook' ? [] : ['--to', sendTo.join(',')]),
       ]);
     } catch (error) {
-      console.log(`::warning::The architecture.changed webhook was not delivered: ${error.message}`);
+      console.log(`::warning::architecture.changed was not delivered everywhere: ${error.message}`);
     }
   }
 }

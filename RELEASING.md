@@ -9,7 +9,7 @@ The action is released from tags. `archtrail/action@v0` is a moving major tag; `
 
    ```sh
    git switch main && git pull
-   git tag -s v0.4.0 -m "v0.4.0"
+   git tag -a v0.4.0 -m "v0.4.0: <summary>"
    git tag -f v0 v0.4.0
    git push origin v0.4.0
    git push -f origin v0

@@ -35,10 +35,17 @@ export function sanitizeSvg(source) {
     .replace(/<script[\s\S]*?<\/script\s*>/gi, '')
     .replace(/<script[^>]*\/>/gi, '')
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    // Embedded HTML and documents: they can hold scripts and links of their own.
+    .replace(/<(foreignObject|iframe|embed|object)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(foreignObject|iframe|embed|object)\b[^>]*\/?>/gi, '')
+    // An animation can set a link after the fact: <animate attributeName="href" values="javascript:…">.
+    .replace(/<(animate|set|animateTransform|animateMotion)\b[^>]*attributeName\s*=\s*("|')\s*(xlink:)?href\s*\2[^>]*?(\/>|>[\s\S]*?<\/\1\s*>)/gi, '')
     .replace(
       /\s(xlink:href|href)\s*=\s*("|')\s*(?!#|data:image\/(png|jpeg|gif|webp);)[^"']*\2/gi,
       '',
     )
+    // The same, unquoted: href=https://…
+    .replace(/\s(xlink:href|href)\s*=\s*(?!["'#])[^\s>]+/gi, '')
     .replace(/<!ENTITY[\s\S]*?>/gi, '');
 }
 
@@ -56,7 +63,9 @@ export function github({ token, api = process.env.GITHUB_API_URL || 'https://api
       ...(body && { body: JSON.stringify(body) }),
     });
     if (!response.ok) {
-      throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${await response.text()}`);
+      const error = new Error(`GitHub API ${method} ${path} failed: ${response.status} ${await response.text()}`);
+      error.status = response.status;
+      throw error;
     }
     return response.status === 204 ? undefined : response.json();
   };
@@ -76,12 +85,29 @@ export function github({ token, api = process.env.GITHUB_API_URL || 'https://api
   };
 }
 
-/** The archtrail comment on a pull request, written by a bot, if there is one. */
-export async function findComment(client, repo, number) {
+/** Comments on a pull request that may be archtrail's: written by a bot, with the marker. */
+export async function findComments(client, repo, number) {
   const comments = await client.all(`/repos/${repo}/issues/${number}/comments`);
-  return comments.find(
+  return comments.filter(
     (comment) => comment.user?.type === 'Bot' && comment.body?.startsWith(MARKER),
   );
+}
+
+/**
+ * Edits the first of `comments` that this token may edit, and returns the edited comment.
+ * Another bot can write the marker too: its comment (403) is skipped, as is one that was
+ * deleted meanwhile (404).
+ */
+export async function updateFirst(client, repo, comments, body) {
+  for (const comment of comments) {
+    try {
+      return await client.request('PATCH', `/repos/${repo}/issues/comments/${comment.id}`, { body });
+    } catch (error) {
+      if (error.status === 403 || error.status === 404) continue;
+      throw error;
+    }
+  }
+  return undefined;
 }
 
 /**

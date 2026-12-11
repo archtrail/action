@@ -38,13 +38,18 @@ before(async () => {
         return send(200, {});
       }
       if (req.method === 'POST' && url === `/repos/${REPO}/issues/7/comments`) {
-        const comment = { id: 1, body: JSON.parse(body).body, user: { type: 'Bot' }, html_url: 'https://x/c/1' };
+        const id = state.comments.length + 1;
+        const comment = { id, body: JSON.parse(body).body, user: { type: 'Bot' }, html_url: `https://x/c/${id}` };
         state.comments.push(comment);
         return send(201, comment);
       }
-      if (req.method === 'PATCH' && url === `/repos/${REPO}/issues/comments/1`) {
-        state.comments[0].body = JSON.parse(body).body;
-        return send(200, state.comments[0]);
+      const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/.exec(url);
+      if (req.method === 'PATCH' && patched) {
+        const comment = state.comments.find((c) => c.id === Number(patched[1]));
+        if (!comment) return send(404, {});
+        if (comment.user.login === 'other-app[bot]') return send(403, { message: 'Resource not accessible' });
+        comment.body = JSON.parse(body).body;
+        return send(200, comment);
       }
       send(404, { message: 'not found' });
     });
@@ -185,6 +190,15 @@ test('says so when an earlier comment is now out of date', async () => {
   state.comments.push({ id: 1, body: '<!-- archtrail:diff -->\nold', user: { type: 'Bot' }, html_url: 'https://x/c/1' });
   await run('comment.mjs', commentEnv(artifact({ diagrams: [] })));
   assert.match(state.comments[0].body, /No architecture changes in this pull request any more/);
+});
+
+test("writes its own comment when another bot's comment has the marker", async () => {
+  state.comments.push({ id: 1, body: '<!-- archtrail:diff -->\nnot ours', user: { type: 'Bot', login: 'other-app[bot]' }, html_url: 'https://x/c/1' });
+  await run('comment.mjs', commentEnv(artifact()));
+  assert.equal(state.comments.length, 2);
+  assert.match(state.comments[0].body, /not ours/);
+  await run('comment.mjs', commentEnv(artifact()));
+  assert.equal(state.comments.length, 2);
 });
 
 test('refuses an artifact with a forged pull request number', async () => {

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { destinations, env, findComment, github, updateBranch, withoutImages } from './lib.mjs';
+import { destinations, env, findComments, github, updateBranch, updateFirst, withoutImages } from './lib.mjs';
 
 const repo = env('GITHUB_REPOSITORY');
 const token = env('GITHUB_TOKEN');
@@ -35,12 +35,14 @@ if (branchExists) {
   console.log(pushed ? `Removed the preview images of #${number}.` : `#${number} had no preview images.`);
 }
 
-const comment = await findComment(client, repo, number);
-if (comment) {
+// The comment this token wrote is the one it may edit; another bot's is left alone.
+for (const comment of await findComments(client, repo, number)) {
   const body = withoutImages(comment.body);
-  if (body !== comment.body) {
-    await client.request('PATCH', `/repos/${repo}/issues/comments/${comment.id}`, { body });
+  if (body === comment.body) continue;
+  const updated = await updateFirst(client, repo, [comment], body);
+  if (updated) {
     console.log(`Updated ${comment.html_url}`);
+    break;
   }
 }
 

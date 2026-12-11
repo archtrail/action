@@ -23,6 +23,18 @@ test('sanitizeSvg removes scripts, handlers, external links and entities', () =>
   assert.ok(clean.includes('data:image/png;base64,AAAA'));
 });
 
+test('sanitizeSvg removes embedded HTML, link animations and unquoted links', () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg"><a><text>x</text></a>' +
+    '<animate attributeName="href" values="javascript:alert(3)"/>' +
+    '<set attributeName="xlink:href" to="javascript:alert(4)"></set>' +
+    '<foreignObject><iframe src="https://evil.example"></iframe></foreignObject>' +
+    '<image href=https://evil.example/t.png /><animate attributeName="opacity" values="0;1"/></svg>';
+  const clean = sanitizeSvg(svg);
+  assert.doesNotMatch(clean, /javascript|foreignObject|iframe|evil\.example/i);
+  assert.match(clean, /attributeName="opacity"/);
+});
+
 test('sanitizeSvg refuses what is not an SVG', () => {
   assert.equal(sanitizeSvg('<html><svg></svg></html>'), undefined);
   assert.equal(sanitizeSvg('hello'), undefined);

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import {
   destinations,
   env,
-  findComment,
+  findComments,
   github,
   IMAGE_FILE,
   MARKER,
@@ -19,6 +19,7 @@ import {
   MAX_IMAGE_BYTES,
   sanitizeSvg,
   updateBranch,
+  updateFirst,
 } from './lib.mjs';
 
 const repo = env('GITHUB_REPOSITORY');
@@ -80,8 +81,8 @@ async function main() {
   // `archtrail diff --from-json` exits with 1 when strict mode found something.
   const ok = strict > 0 ? [0, 1] : [0];
 
-  const existing = await findComment(client, repo, number);
-  if (changed === 0 && strict === 0 && !existing) {
+  const existing = await findComments(client, repo, number);
+  if (changed === 0 && strict === 0 && existing.length === 0) {
     console.log('No architecture changes, and no earlier comment to update.');
     return;
   }
@@ -161,11 +162,11 @@ async function main() {
   if (body.length > room) body = `${body.slice(0, room)}\n\n…the diff is too long for a comment; the workflow run has all of it.`;
   body = `${MARKER}\n${body}\n\n${footer}`;
 
-  const comment = existing
-    ? await client.request('PATCH', `/repos/${repo}/issues/comments/${existing.id}`, { body })
-    : await client.request('POST', `/repos/${repo}/issues/${number}/comments`, { body });
+  const updated = await updateFirst(client, repo, existing, body);
+  const comment =
+    updated ?? (await client.request('POST', `/repos/${repo}/issues/${number}/comments`, { body }));
   output('comment-url', comment.html_url);
-  console.log(`${existing ? 'Updated' : 'Wrote'} ${comment.html_url}`);
+  console.log(`${updated ? 'Updated' : 'Wrote'} ${comment.html_url}`);
 
   if (sendTo.length > 0 && changed > 0) {
     try {

@@ -72,6 +72,21 @@ jobs:
       - uses: archtrail/action/cleanup@v0
 ```
 
+In a public repository, GitHub blocks `pull_request_target` unless an Actions policy allows it: without one, cleanup ends in "Startup failure". Allow the event for this workflow only, in **Settings → Actions → Policies → New policy**: enforcement **Active**, target workflow path `.github/workflows/architecture-cleanup.yml`, rule **Restrict events** with `pull_request_target` allowed. Or with the GitHub CLI:
+
+```sh
+gh api -X POST repos/OWNER/REPO/actions/policies --input - <<'JSON'
+{
+  "name": "Allow pull_request_target for architecture cleanup",
+  "enforcement": "active",
+  "conditions": { "workflow_path": { "include": [".github/workflows/architecture-cleanup.yml"], "exclude": [] } },
+  "rules": [{ "type": "restrict_action_events", "parameters": { "allowed_events": ["pull_request_target"] } }]
+}
+JSON
+```
+
+The policy is safe for this workflow because cleanup checks out nothing and runs no code from the pull request (see [Security](#security)). Private and internal repositories need no policy.
+
 The diff job runs on every pull request and finishes in seconds when no diagram changed, so it can be a required status check.
 
 Two optional workflows complete the setup: [`architecture-release.yml`](examples/architecture-release.yml) attaches the [audit report](#audit-report-on-every-release) to every release, and [`architecture-pages.yml`](examples/architecture-pages.yml) publishes the [site](#site-on-github-pages).

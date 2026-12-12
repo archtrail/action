@@ -1,5 +1,9 @@
 # Removes a pull request's preview images when it is closed or merged. Runs no code from
 # the pull request.
+#
+# In a public repository, allow pull_request_target for this workflow with an Actions
+# policy (Settings > Actions > Policies), or every run ends in "Startup failure".
+# See "architecture-cleanup.yml" in the README.
 name: Architecture cleanup
 
 on:

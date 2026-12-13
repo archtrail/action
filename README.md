@@ -1,6 +1,6 @@
 # archtrail Action
 
-Review architecture changes like code. On every pull request, [archtrail](https://github.com/archtrail/archtrail) compares the PlantUML and Mermaid diagrams with the base branch and posts **one comment**, updated in place on every push:
+Review architecture changes like code. On every pull request, [archtrail](https://github.com/archtrail/archtrail) compares the architecture diagrams (PlantUML, Mermaid, D2, draw.io, Structurizr DSL) with the base branch and posts **one comment**, updated in place on every push:
 
 - what changed, per diagram: elements and relations added, removed or changed;
 - before and after images of each changed diagram, with everything that did not change faded and the changes framed and tagged **NEW**, **CHANGED** or **REMOVED**.
@@ -206,8 +206,8 @@ Mentions come from `connectors.slack.owners` and `connectors.teams.owners` in `a
 
 | Input           | Default          | Description                                                                                                                      |
 | --------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `version`       | `0`              | archtrail Docker image tag: `0.4.0`, `0.4` or `0`                                                                                |
-| `cli`           |                  | Command that runs archtrail instead of the Docker image, e.g. `npx --yes @archtrail/cli@0.4.0`; rendering then uses `PLANTUML_JAR`, `PLANTUML_SERVER` or `KROKI_URL` |
+| `version`       | `0`              | archtrail Docker image tag: `0.7.0`, `0.7` or `0`                                                                                |
+| `cli`           |                  | Command that runs archtrail instead of the Docker image, e.g. `npx --yes @archtrail/cli@0.7.0`; rendering then uses `PLANTUML_JAR`, `PLANTUML_SERVER` or `KROKI_URL` |
 | `source`        | from config      | Diagrams directory; default `source` in `archtrail.config.yml`, else `docs/architecture`                                         |
 | `base`          | the PR base      | Commit to compare with, when the checkout is not the merge commit                                                                |
 | `images`        | `true`           | Render marked before/after images                                                                                                 |
